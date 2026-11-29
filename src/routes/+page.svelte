@@ -14,7 +14,8 @@
   import type { Span } from '../lib/project';
   import OutputPanel from '../lib/components/OutputPanel.svelte';
   import ProjectBar from '../lib/components/ProjectBar.svelte';
-  import { projectFile, readProjectFile, serializeProject, STORAGE_KEY, type RestoredProject } from '../lib/persistence/project-file';
+  import { projectFile, readProjectFile, serializeProject, downloadText, safeFilename, STORAGE_KEY, type RestoredProject } from '../lib/persistence/project-file';
+  import { saveWorkspaceForReload } from '../lib/persistence/reload-workspace';
   import type { ParsedDocument } from '../lib/project';
 
   const initial = parseDocument(INITIAL_CODE);
@@ -25,6 +26,7 @@
   let currentCode = $state(INITIAL_CODE);
   let saveStatus = $state('Not yet saved on this device');
   let saveError = $state('');
+  let audioRecoveryError=$state('');
   let recovery = $state('');
   let autosavePaused = $state(false);
   let storage: Storage | undefined;
@@ -102,7 +104,14 @@
   }
   function resumeAutosave() { autosavePaused = false; const current = editor.snapshot(); saveDraft(current.code, current.document); if (saveError) autosavePaused = true; else recovery = ''; }
   function edit(operation: VisualEdit) { editor?.edit(operation); }
-  function play() { if (!sync.error) playback?.play(editor.view.state.doc.toString()); }
+  function play() { audioRecoveryError='';if (!sync.error) playback?.play(editor.view.state.doc.toString()); }
+  function currentProjectFile(){const current=editor.snapshot();return projectFile(projectName,current.code,current.document);}
+  function downloadAudioRecovery(){audioRecoveryError='';try{downloadText(serializeProject(currentProjectFile()),`${safeFilename(projectName)}.loopsmith.json`,'application/json');}catch(cause){audioRecoveryError=cause instanceof Error ? cause.message : String(cause);}}
+  function reloadAudio(){
+    audioRecoveryError='';
+    try{saveWorkspaceForReload(storage ?? window.localStorage,currentProjectFile(),autosavePaused);playback.stop();window.location.reload();}
+    catch(cause){audioRecoveryError=`Could not save for reload: ${cause instanceof Error ? cause.message : String(cause)}. Reload was cancelled; your editor is still available.`;}
+  }
   function globalKey(event: KeyboardEvent) {
     if (event.defaultPrevented || event.isComposing) return;
     if (event.key === ' ' && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
@@ -149,7 +158,17 @@
     </div>
     <div class="sync-bar" aria-live="polite"><span class:error-text={!!sync.error}>{sync.error ? 'Syntax error / using last good version' : 'In sync'}{codeOnly ? ' · Contains code-only parts' : ''}</span><span>{sync.queued ? `${sync.queued} visual edit(s) waiting for valid code and typing to pause` : 'Visual edits ↔ Strudel code'}</span></div>
     {#if sync.error}<div class="error" role="alert">{sync.error} The last good grid{audio.playing ? ' and loop remain' : ' remains'} in use.</div>{/if}
-    {#if audio.error}<div class="error" role="alert"><strong>Couldn’t play that edit.</strong> {audio.error}{audio.playing ? ' The last good loop is still playing.' : ''}</div>{/if}
+    {#if audio.error}
+      <div class="error" role="alert"><strong>{audio.errorStage==='startup'?'Couldn’t start audio.':'Couldn’t play that edit.'}</strong> {audio.error}{audio.playing ? ' The last good loop is still playing.' : ''}</div>
+      {#if audio.errorStage==='startup'}
+        <section class="audio-recovery" aria-label="Audio startup recovery">
+          <p class="hint">Check your connection and that the app server is running, then retry. A cached module-load failure may need a reload. Reload saves and verifies the current draft and last-good version first; audio stays stopped afterwards.</p>
+          <div class="library-tools"><button class="flag" disabled={audio.loading||!!sync.error} onclick={play}>Retry audio startup</button><button class="flag" disabled={autosavePaused||audio.loading} onclick={reloadAudio}>Save workspace and reload</button><button class="flag" onclick={downloadAudioRecovery}>Download current project JSON</button></div>
+          {#if autosavePaused}<p class="hint">Autosave is paused and retained recovery data will be kept. Export your current project, or use Resume autosave before reloading.</p>{/if}
+          {#if audioRecoveryError}<p class="error" role="alert">{audioRecoveryError}</p>{/if}
+        </section>
+      {/if}
+    {/if}
     {#if sync.editError}<div class="error" role="alert">{sync.editError}</div>{/if}
     <div class="workspace-body" class:bottom={dock === 'bottom'} class:code-hidden={collapsed}>
       <aside class="track-list" aria-label="Tracks">

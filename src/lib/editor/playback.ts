@@ -1,6 +1,6 @@
 import type { OutputEvent, OutputSnapshot } from './output';
 import { createRuntime, type LiveRuntime } from '../runtime';
-export interface PlaybackState { playing: boolean; loading: boolean; error: string; activeCode: string }
+export interface PlaybackState { playing: boolean; loading: boolean; error: string; activeCode: string; errorStage?: 'startup'|'evaluation' }
 
 /** Evaluations are serialized. Stop invalidates work already waiting for audio or evaluation. */
 export class Playback {
@@ -30,7 +30,7 @@ export class Playback {
       if (this.disposed) { runtime.stop(); runtime.destroy?.(); throw new Error('Editor is closed'); }
       this.runtime = runtime;
       this.unsubscribeEvents = runtime.onEvent?.(event => { if (this.wanted) for (const callback of this.eventListeners) callback(event); });
-      this.unsubscribe = runtime.onError(error => { if (this.wanted) { this.state.error = error.message; this.notify(); } });
+      this.unsubscribe = runtime.onError(error => { if (this.wanted) { this.state.error = error.message; this.state.errorStage='evaluation';this.notify(); } });
       return runtime;
     }).catch(error => { this.loadingRuntime = undefined; throw error; });
   }
@@ -46,16 +46,22 @@ export class Playback {
       const code = this.pending;
       this.pending = undefined;
       const request = this.revision;
-      this.state.loading = true; this.state.error = ''; this.notify();
+      this.state.loading = true; this.state.error = '';this.state.errorStage=undefined; this.notify();
+      let stage:'startup'|'evaluation'='startup';
       try {
         this.runtime = await this.getRuntime();
         if (request !== this.revision) continue;
+        stage='evaluation';
         await this.runtime.play(code);
         if (request !== this.revision) { this.runtime.stop(); continue; }
         this.state.activeCode = code;
         this.state.playing = true;
       } catch (cause) {
-        if (request === this.revision) this.state.error = cause instanceof Error ? cause.message : String(cause);
+        if (request === this.revision) {
+          this.state.error = cause instanceof Error ? cause.message : String(cause);this.state.errorStage=stage;
+          // Loading audio again must follow another explicit Play/retry gesture, not typing.
+          if(stage==='startup'){this.wanted=false;this.pending=undefined;}
+        }
       } finally {
         this.state.loading = false; this.notify();
       }

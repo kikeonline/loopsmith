@@ -5,13 +5,14 @@ import type { LiveRuntime } from '../runtime';
 export const probe = {
   plays: [] as string[], stops: 0, activeCode: '', started: false, delay: 0,
   editor: undefined as EditorView | undefined,
-  previews: [] as string[], previewDelay: 0, initializations: 0, monitorReleases: 0,
+  previews: [] as string[], previewDelay: 0, initializations: 0, startupError:'', monitorReleases: 0,
   emitOutput: undefined as ((note: number | null, duration?: number, locations?: {from:number;to:number}[], source?: string) => void) | undefined
 };
 declare global { interface Window { __loopsmithTest: typeof probe } }
 export function connectEditor(editor: EditorView) { probe.editor = editor; window.__loopsmithTest = probe; }
 export async function createFakeRuntime(): Promise<LiveRuntime> {
   probe.initializations++;
+  if(probe.startupError)throw new Error(probe.startupError);
   let events: OutputEvent[] = [];
   let sequence = 0;
   const eventListeners = new Set<(event: OutputEvent) => void>();

@@ -3,6 +3,12 @@ import assert from 'node:assert/strict';
 globalThis.window = new EventTarget();
 globalThis.document = new EventTarget();
 const api = await import('../node_modules/@strudel/web/dist/index.mjs');
+const { installPianoShortcut, PIANO_MANIFEST, PIANO_BASE } = await import('../src/lib/runtime-compat.mjs');
+assert.equal(typeof api.Pattern.prototype.piano,'undefined');
+installPianoShortcut(api);
+const pianoHelper=api.Pattern.prototype.piano;
+installPianoShortcut(api);
+assert.equal(api.Pattern.prototype.piano,pianoHelper);
 await api.evalScope(api);
 let lastError;
 const repl = api.repl({
@@ -160,3 +166,18 @@ const escapedCode = 's("b\\u0064 sd")';
 const escapedHap = (await evaluate(escapedCode)).queryArc(0,1).find(hap => hap.value.s==='bd');
 assert.ok(escapedHap.context.locations.some(location => escapedCode.slice(location.start,location.end)!=='bd'));
 console.log('PASS: source-version and event-location contracts for Unicode/CRLF, modifiers/arrangements, and escaped-string exclusion');
+
+const piano=(await evaluate('note("c4").piano()')).queryArc(0,1)[0].value;
+assert.equal(piano.s,'piano');assert.equal(piano.clip,1);assert.equal(piano.release,.1);
+const clippedPiano=(await evaluate('note("c4").clip(.25).pan(.2).piano()')).queryArc(0,1)[0].value;
+assert.equal(clippedPiano.clip,.25);assert.equal(clippedPiano.pan,piano.pan*.2);
+const echoedPiano=await evaluate('n("0 2 4").echoWith(2,1/8,(p,i)=>p.add(n(i*7)).gain(1/(i+1)).clip(1/(i+1))).mul(gain(.6)).stack(n("5")).scale("C:major").slow(2).piano()');
+const pianoEvents=echoedPiano.queryArc(0,2);assert.ok(pianoEvents.length>4);assert.ok(pianoEvents.every(hap=>hap.value.s==='piano'));assert.ok(pianoEvents.some(hap=>hap.value.clip<1));
+console.log('PASS: website piano shortcut, preserved clip/pan and echoed/scaled/stacked imported pattern');
+const originalFetch=globalThis.fetch;
+try {
+  globalThis.fetch=async url=>{assert.equal(url,PIANO_MANIFEST);return new Response(JSON.stringify({_base:'https://unused.example/',piano:{C4:'C4v8.mp3'}}));};
+  await api.samples(PIANO_MANIFEST,PIANO_BASE);
+  assert.equal(api.soundMap.get().piano.data.samples.C4[0],PIANO_BASE+'C4v8.mp3');
+}finally{globalThis.fetch=originalFetch;}
+console.log('PASS: piano manifest registration and explicit sample base through the pinned sampler');

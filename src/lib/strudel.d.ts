@@ -15,7 +15,8 @@ declare module '@strudel/web' {
   export function initStrudel(options?: { prebake?: () => Promise<unknown>; defaultOutput?: Output; onEvalError?: (error: Error) => void }): Promise<Repl>;
   export function initAudio(): Promise<void>;
   export function getAudioContext(): AudioContext;
-  export function samples(url: string): Promise<unknown>;
+  export function samples(url: string, baseUrl?: string): Promise<unknown>;
+  export const Pattern: {prototype:import('./runtime-compat.mjs').PianoPattern & {piano?:()=>import('./runtime-compat.mjs').PianoPattern}};
   export interface SoundEntry {
     data?: { type?: string; samples?: unknown };
     onTrigger(time: number, value: Record<string, string | number>, onEnded: () => void, cps: number): Promise<{ node: AudioNode; stop?: (time: number) => void } | undefined>;

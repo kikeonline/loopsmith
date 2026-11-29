@@ -1,5 +1,6 @@
 import { OutputHistory, type OutputEvent, type OutputSnapshot } from './editor/output';
 import type { Repl } from '@strudel/web';
+import { installPianoShortcut, PIANO_MANIFEST, PIANO_BASE } from './runtime-compat.mjs';
 
 export interface Runtime {
   evaluate(code: string): Promise<void>;
@@ -23,6 +24,7 @@ export interface SoundInfo { name: string; type: string; samples: number }
 /** Called only by Play or a sound-browser gesture; importing the page creates no audio. */
 export async function createRuntime(): Promise<LiveRuntime> {
   const api = await import('@strudel/web');
+  installPianoShortcut(api);
   // initStrudel's first-mousedown listener misses the click that loaded this module.
   // Explicitly initialize and resume here, including keyboard-generated clicks.
   const history = new OutputHistory();
@@ -34,7 +36,7 @@ export async function createRuntime(): Promise<LiveRuntime> {
       try { history.record(hap, duration, time, context.currentTime, api.valueToMidi, repl?.state.activeCode); } catch { /* Observation must not block audio. */ }
       return api.webaudioOutput(hap, deadline, duration, cps, time);
     },
-    prebake: () => api.samples('github:tidalcycles/dirt-samples')
+    prebake: () => Promise.all([api.samples('github:tidalcycles/dirt-samples'),api.samples(PIANO_MANIFEST,PIANO_BASE)])
   });
   const [initialized] = await Promise.all([ready, api.getAudioContext().resume(), api.initAudio()]);
   repl = initialized;

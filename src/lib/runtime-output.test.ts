@@ -9,16 +9,21 @@ const mock = vi.hoisted(() => {
   return {analyser,node,controller,context,repl,output:undefined as Output|undefined};
 });
 vi.mock('@strudel/web',() => ({
+  Pattern:{prototype:{}},
   initStrudel:vi.fn(async (options:{defaultOutput:Output;prebake:()=>Promise<unknown>}) => {mock.output=options.defaultOutput;await options.prebake();return mock.repl;}),
-  getAudioContext:() => mock.context,initAudio:async () => {},samples:async () => {},
+  getAudioContext:() => mock.context,initAudio:async () => {},samples:vi.fn(async () => {}),
   valueToMidi:(value:{note:number}) => value.note,webaudioOutput:vi.fn(),getSuperdoughAudioController:() => mock.controller
 }));
 import { createRuntime } from './runtime';
-import { webaudioOutput } from '@strudel/web';
+import { webaudioOutput, samples } from '@strudel/web';
+import { PIANO_MANIFEST, PIANO_BASE } from './runtime-compat.mjs';
 describe('runtime output tap', () => {
   it('keeps observation lazy, forwards audio unchanged and disconnects only its own analyser branch', async () => {
     expect(mock.context.createAnalyser).not.toHaveBeenCalled();
+    expect(samples).not.toHaveBeenCalled();
     const runtime=await createRuntime(), observed=vi.fn(); runtime.onEvent!(observed);
+    expect(samples).toHaveBeenCalledWith('github:tidalcycles/dirt-samples');
+    expect(samples).toHaveBeenCalledWith(PIANO_MANIFEST,PIANO_BASE);
     expect(mock.context.createAnalyser).not.toHaveBeenCalled();
     const hap={value:{note:60,s:'sine'},context:{locations:[{start:6,end:8}]},ensureObjectValue:vi.fn()};
     mock.output!(hap,0.1,0.5,0.5,10.1);
