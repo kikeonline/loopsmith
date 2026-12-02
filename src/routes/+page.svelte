@@ -16,6 +16,8 @@
   import ProjectBar from '../lib/components/ProjectBar.svelte';
   import { projectFile, readProjectFile, serializeProject, downloadText, safeFilename, STORAGE_KEY, type RestoredProject } from '../lib/persistence/project-file';
   import { saveWorkspaceForReload } from '../lib/persistence/reload-workspace';
+  import { WorkspaceChanged, WorkspaceStore } from '../lib/persistence/workspace-store';
+  import WorkspaceConflict from '../lib/components/WorkspaceConflict.svelte';
   import type { ParsedDocument } from '../lib/project';
 
   const initial = parseDocument(INITIAL_CODE);
@@ -30,6 +32,8 @@
   let recovery = $state('');
   let autosavePaused = $state(false);
   let storage: Storage | undefined;
+  let workspace: WorkspaceStore | undefined;
+  let workspaceConflict = $state<{raw: string | null}>();
   let selectedId = $state('');
   let newTrackKind = $state<TrackKind>('drums');
   let dock = $state<'side' | 'bottom'>('side');
@@ -66,17 +70,23 @@
     try {
       storage = window.localStorage;
       const text = storage.getItem(STORAGE_KEY);
+      workspace = new WorkspaceStore(storage,text);
       if (text !== null) {
         try { restored = readProjectFile(text); projectName = restored.file.name; saveStatus = 'Restored from this device'; }
         catch (cause) { recovery = text; autosavePaused = true; saveStatus = 'Autosave paused'; throw cause; }
       }
-    } catch (cause) { saveError = `Could not restore saved work: ${cause instanceof Error ? cause.message : String(cause)}. Existing saved data has not been changed.`; }
+    } catch (cause) { autosavePaused=true;saveError = `Could not restore saved work: ${cause instanceof Error ? cause.message : String(cause)}. Existing saved data has not been changed.`; }
     currentCode = restored?.file.code ?? INITIAL_CODE;
     editor = new EditorSync(editorHost, restored?.file.code ?? INITIAL_CODE, (state, validCode) => {
       sync = state;
       if (validCode !== undefined) playback.update(validCode);
     }, { initialDocument: restored?.document, draftChanged: saveDraft, projectLoaded: () => playback.stop() });
     if (import.meta.env.MODE === 'e2e') void import('../lib/editor/fake-runtime').then(module => module.connectEditor(editor.view));
+    function checkWorkspace(event: StorageEvent) {
+      if (event.storageArea !== storage || (event.key !== null && event.key !== STORAGE_KEY)) return;
+      try { workspace?.verify(); } catch (cause) { saveFailure(cause); }
+    }
+    window.addEventListener('storage',checkWorkspace);
     function tick() {
       cycle = audio.playing ? playback.cycle() : 0;
       const code = editor.code;
@@ -87,30 +97,64 @@
       frame = requestAnimationFrame(tick);
     }
     tick();
-    return () => { cancelAnimationFrame(frame); editor.destroy(); playback.destroy(); };
+    return () => { window.removeEventListener('storage',checkWorkspace);cancelAnimationFrame(frame); editor.destroy(); playback.destroy(); };
   });
   function saveDraft(code: string, document: ParsedDocument) {
     currentCode = code;
     if (autosavePaused) return;
     try {
-      (storage ?? window.localStorage).setItem(STORAGE_KEY, serializeProject(projectFile(projectName, code, document), false));
+      if(!workspace)throw new Error('Restore access first with Resume autosave.');
+      workspace.setItem(STORAGE_KEY, serializeProject(projectFile(projectName, code, document), false));
       saveStatus = 'Saved on this device'; saveError = '';
-    } catch (cause) { saveStatus = 'Not saved on this device'; saveError = `Autosave failed: ${cause instanceof Error ? cause.message : String(cause)}`; }
+    } catch (cause) { saveFailure(cause); }
+  }
+  function saveFailure(cause: unknown) {
+    if (cause instanceof WorkspaceChanged) {
+      workspaceConflict = {raw: cause.raw};
+      autosavePaused = true; saveStatus = 'Autosave paused'; saveError = cause.message;
+    } else {
+      saveStatus = 'Not saved on this device';
+      saveError = `Autosave failed: ${cause instanceof Error ? cause.message : String(cause)}`;
+    }
+  }
+  function reviewWorkspace() {
+    try { workspaceConflict = {raw: (storage ?? window.localStorage).getItem(STORAGE_KEY)}; }
+    catch (cause) { saveFailure(cause); }
+  }
+  function resolveWorkspace(open: boolean) {
+    if (!workspaceConflict || !workspace) return;
+    try {
+      const raw = workspaceConflict.raw;
+      const incoming = open ? readProjectFile(raw ?? '') : undefined;
+      workspace.accept(raw);
+      workspaceConflict = undefined; autosavePaused = false; recovery = ''; saveError = '';
+      if (incoming) loadProject(incoming);
+      else { const current = editor.snapshot(); saveDraft(current.code,current.document); }
+    } catch (cause) { saveFailure(cause); }
   }
   function renameProject(name: string) { projectName = name; const current = editor?.snapshot(); if (current) saveDraft(current.code, current.document); }
   function loadProject(restored: RestoredProject) {
     projectName = restored.file.name; selectedId = '';
     editor.load(restored.file.code, restored.document);
   }
-  function resumeAutosave() { autosavePaused = false; const current = editor.snapshot(); saveDraft(current.code, current.document); if (saveError) autosavePaused = true; else recovery = ''; }
+  function resumeAutosave() {
+    if (workspaceConflict) return;
+    try {
+      if (!workspace) { storage = window.localStorage; workspace = new WorkspaceStore(storage,storage.getItem(STORAGE_KEY)); }
+      autosavePaused = false;
+      const current = editor.snapshot(); saveDraft(current.code, current.document);
+      if (saveError) autosavePaused = true;
+      else recovery = '';
+    } catch (cause) { saveFailure(cause); }
+  }
   function edit(operation: VisualEdit) { editor?.edit(operation); }
   function play() { audioRecoveryError='';if (!sync.error) playback?.play(editor.view.state.doc.toString()); }
   function currentProjectFile(){const current=editor.snapshot();return projectFile(projectName,current.code,current.document);}
   function downloadAudioRecovery(){audioRecoveryError='';try{downloadText(serializeProject(currentProjectFile()),`${safeFilename(projectName)}.loopsmith.json`,'application/json');}catch(cause){audioRecoveryError=cause instanceof Error ? cause.message : String(cause);}}
   function reloadAudio(){
     audioRecoveryError='';
-    try{saveWorkspaceForReload(storage ?? window.localStorage,currentProjectFile(),autosavePaused);playback.stop();window.location.reload();}
-    catch(cause){audioRecoveryError=`Could not save for reload: ${cause instanceof Error ? cause.message : String(cause)}. Reload was cancelled; your editor is still available.`;}
+    try{if(!workspace)throw new Error('Workspace storage is unavailable');saveWorkspaceForReload(workspace,currentProjectFile(),autosavePaused);playback.stop();window.location.reload();}
+    catch(cause){if(cause instanceof WorkspaceChanged)saveFailure(cause);audioRecoveryError=`Could not save for reload: ${cause instanceof Error ? cause.message : String(cause)}. Reload was cancelled; your editor is still available.`;}
   }
   function globalKey(event: KeyboardEvent) {
     if (event.defaultPrevented || event.isComposing) return;
@@ -145,7 +189,8 @@
     <h1>Make a beat.<br />Meet the code<span class="dot">.</span></h1>
     <p>Tap a step to hear an idea. Watch the code change with you.</p>
   </section>
-  <ProjectBar {currentCode} name={projectName} rename={renameProject} snapshot={() => editor.snapshot()} load={loadProject} {saveStatus} {saveError} {recovery} paused={autosavePaused} resume={resumeAutosave} />
+  <ProjectBar {currentCode} name={projectName} rename={renameProject} snapshot={() => editor.snapshot()} load={loadProject} {saveStatus} {saveError} {recovery} paused={autosavePaused&&!workspaceConflict} resume={resumeAutosave} />
+  {#if workspaceConflict}<WorkspaceConflict raw={workspaceConflict.raw} review={reviewWorkspace} keep={()=>resolveWorkspace(false)} open={()=>resolveWorkspace(true)} download={()=>downloadText(serializeProject(currentProjectFile()),`${safeFilename(projectName)}.loopsmith.json`,'application/json')} />{/if}
   <section class="workspace" aria-label="Strudel playground">
     <div class="transport">
       <div class="actions">
