@@ -181,3 +181,8 @@ try {
   assert.equal(api.soundMap.get().piano.data.samples.C4[0],PIANO_BASE+'C4v8.mp3');
 }finally{globalThis.fetch=originalFetch;}
 console.log('PASS: piano manifest registration and explicit sample base through the pinned sampler');
+// An order-sensitive rail experiment: reverse/slow alone commute and are not evidence of order effects.
+const fastThenEvery = query(await evaluate('s("bd ~ cp hh").fast(2).every(3,p=>p.rev())'),0,3);
+const everyThenFast = query(await evaluate('s("bd ~ cp hh").every(3,p=>p.rev()).fast(2)'),0,3);
+assert.notDeepEqual(fastThenEvery,everyThenFast);
+console.log('PASS: asymmetric Fast/Every workbench fixture changes event order when reordered');

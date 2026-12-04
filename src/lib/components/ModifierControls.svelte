@@ -1,13 +1,17 @@
 <script lang="ts">
   import type { ParsedDocument, Track } from '../project';
   import type { VisualEdit } from '../editor/sync';
+  import type { Snippet } from 'svelte';
+  import type { Span } from '../project';
   import { addModifier, modifierView, moveModifier, removeModifier, setEveryTransform, setModifierNumber, type ModifierName, type ModifierNumber, type ModifierView, type TransformName } from '../editor/modifiers';
-  let { track, document, edit, labelPrefix = '' }: { labelPrefix?: string; track: Track; document: ParsedDocument; edit: (operation: VisualEdit) => void } = $props();
+  let { track, document, edit, labelPrefix = '', source, sourceLabel = 'Code', reveal, activeRange, stale = false }: { labelPrefix?: string; track: Track; document: ParsedDocument; edit: (operation: VisualEdit) => void; source?:Snippet; sourceLabel?:string; reveal?:(range:Span,code:string)=>void; activeRange?:Span; stale?:boolean } = $props();
   const titles = { fast: 'Fast', slow: 'Slow', rev: 'Reverse', every: 'Every' };
   const chain = $derived(track.calls.map((call, index) => {
     const range = document.tracks[track.id].calls[index].range;
     return { call, index, text: document.code.slice(range.from, range.to), modifier: modifierView(track, index) };
   }));
+  const sourceRange = $derived(document.tracks[track.id].sourceArgument ?? document.tracks[track.id].expression);
+  function linked(range:Span) { return !!activeRange && (activeRange.from===activeRange.to ? activeRange.from>=range.from && activeRange.from<range.to : activeRange.from<range.to && activeRange.to>range.from); }
 </script>
 
 {#snippet numberControl(view: ModifierView, parameter: ModifierNumber, field: 'factor' | 'period' | 'callbackFactor', label: string)}
@@ -20,8 +24,10 @@
   </div>
 {/snippet}
 
-<section class="modifier-controls" aria-label={`${labelPrefix}Pattern modifiers`}>
-  <h3>Shape the pattern</h3>
+<section class="modifier-controls" class:card-rail={!!source} aria-label={`${labelPrefix}${source ? 'Pattern Workbench' : 'Pattern modifiers'}`}>
+  <h3>{source ? 'Pattern Workbench · Card Rail experiment' : 'Shape the pattern'}</h3>
+  {#if source}<p class="hint">Start with the source, then follow calls in code order. Every’s controls stay inside its card; custom code stays visible.</p>{/if}
+  {#if source && stale}<p class="hint" role="status">Showing the last valid parsed workbench. Code links pause while the draft differs; edits use the existing queue.</p>{/if}
   <p class="hint">Fast repeats the pattern sooner; slow stretches it out; reverse flips each cycle. These change rhythm, while Sample speed changes the recording’s playback.</p>
   <div class="modifier-add">
     {#each ['fast', 'slow', 'rev', 'every'] as name}
@@ -29,6 +35,7 @@
       <button class="flag" aria-label={`${labelPrefix}Add ${modifier === 'rev' ? 'reverse' : modifier}`} disabled={track.source.kind === 'raw'} onclick={() => { const id = track.id; edit(document => addModifier(document, id, modifier)); }}>Add {modifier === 'rev' ? 'reverse' : modifier}</button>
     {/each}
   </div>
+  {#if source}<ol class="workbench-source"><li class="source-card" class:linked={linked(sourceRange)} data-card="source"><div class="modifier-heading"><strong>Source · {sourceLabel}</strong><button class="flag" disabled={stale} onclick={()=>reveal?.(sourceRange,document.code)}>Show source in code</button></div>{@render source()}</li></ol>{/if}
   {#if track.source.kind === 'raw'}
     <p class="hint">This track is locked for code editing. Its complete expression stays intact.</p>
   {:else}
@@ -38,8 +45,9 @@
       {#each chain as entry}
         {#if entry.modifier}
           {@const view = entry.modifier}
-          <li class="modifier-card" data-modifier={view.name}>
+          <li class="modifier-card" class:linked={!!source && linked(document.tracks[track.id].calls[entry.index].range)} data-modifier={view.name}>
             <div class="modifier-heading"><strong>{entry.index + 1} · {titles[view.name]}</strong><code>{view.name === 'every' ? '.every(cycles, transform)' : view.name === 'rev' ? '.rev()' : `.${view.name}(factor)`}</code></div>
+            {#if source}<button class="flag" disabled={stale} aria-label={`Show call ${entry.index+1} in code`} onclick={()=>reveal?.(document.tracks[track.id].calls[entry.index].range,document.code)}>Show in code</button>{/if}
             <code class="chain-source">{entry.text}</code>
             {#if view.locked}
               <span class="badge">Edited in code · custom arguments</span>
@@ -64,7 +72,7 @@
             </div>
           </li>
         {:else}
-          <li class="chain-context"><span class="badge">{entry.index + 1} · {entry.call.kind === 'opaque' ? 'Edited in code · preserved' : entry.call.kind === 'effect' ? 'Effect · controls below' : 'Instrument / scale'}</span><code class="chain-source">{entry.text}</code></li>
+          <li class="chain-context" class:linked={!!source && linked(document.tracks[track.id].calls[entry.index].range)}><span class="badge">{entry.index + 1} · {entry.call.kind === 'opaque' ? 'Edited in code · preserved' : entry.call.kind === 'effect' ? 'Effect · controls below' : 'Instrument / scale'}</span><code class="chain-source">{entry.text}</code>{#if source}<button class="flag" disabled={stale} aria-label={`Show call ${entry.index+1} in code`} onclick={()=>reveal?.(document.tracks[track.id].calls[entry.index].range,document.code)}>Show in code</button>{/if}</li>
         {/if}
       {/each}
     </ol>

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import { EditorSync, type SyncState, type VisualEdit } from '../lib/editor/sync';
   import { INITIAL_CODE, drumRows, setBpm, hasRawTempo } from '../lib/editor/visual';
   import { Playback, type PlaybackState } from '../lib/editor/playback';
@@ -35,6 +35,9 @@
   let workspace: WorkspaceStore | undefined;
   let workspaceConflict = $state<{raw: string | null}>();
   let selectedId = $state('');
+  let workbench = $state(false);
+  let codeSelection = $state<Span>();
+  let selectionSource = $state('');
   let newTrackKind = $state<TrackKind>('drums');
   let dock = $state<'side' | 'bottom'>('side');
   let collapsed = $state(false);
@@ -80,7 +83,7 @@
     editor = new EditorSync(editorHost, restored?.file.code ?? INITIAL_CODE, (state, validCode) => {
       sync = state;
       if (validCode !== undefined) playback.update(validCode);
-    }, { initialDocument: restored?.document, draftChanged: saveDraft, projectLoaded: () => playback.stop() });
+    }, { initialDocument: restored?.document, draftChanged: saveDraft, projectLoaded: () => playback.stop(), selectionChanged: (range,code) => {codeSelection=range;selectionSource=code;} });
     if (import.meta.env.MODE === 'e2e') void import('../lib/editor/fake-runtime').then(module => module.connectEditor(editor.view));
     function checkWorkspace(event: StorageEvent) {
       if (event.storageArea !== storage || (event.key !== null && event.key !== STORAGE_KEY)) return;
@@ -148,6 +151,11 @@
     } catch (cause) { saveFailure(cause); }
   }
   function edit(operation: VisualEdit) { editor?.edit(operation); }
+  async function revealCode(range:Span,code:string) {
+    collapsed=false;
+    await tick();
+    editor?.reveal(range,code);
+  }
   function play() { audioRecoveryError='';if (!sync.error) playback?.play(editor.view.state.doc.toString()); }
   function currentProjectFile(){const current=editor.snapshot();return projectFile(projectName,current.code,current.document);}
   function downloadAudioRecovery(){audioRecoveryError='';try{downloadText(serializeProject(currentProjectFile()),`${safeFilename(projectName)}.loopsmith.json`,'application/json');}catch(cause){audioRecoveryError=cause instanceof Error ? cause.message : String(cause);}}
@@ -229,6 +237,8 @@
           {@const id = selected.id}
           <div class="track-heading"><div><p class="panel-label">PATTERN / {arrangement ? 'ARRANGEMENT' : selected.source.kind === 'drums' ? 'DRUM STEPS' : 'CODE'}</p><h2>{selected.name}</h2></div><div class="actions"><button class="flag" aria-pressed={selected.muted} onclick={() => edit(document => setTrackFlags(document, id, { muted: !document.project.items.some(item => item.kind === 'track' && item.id === id && item.muted) }))}>Mute</button><button class="flag" aria-pressed={selected.solo} onclick={() => edit(document => setTrackFlags(document, id, { solo: !document.project.items.some(item => item.kind === 'track' && item.id === id && item.solo) }))}>Solo</button></div></div>
           <div class="track-tools">
+            <button class="flag" aria-pressed={workbench} disabled={!!arrangement} onclick={()=>{workbench=!workbench;}}>{workbench?'Use classic pattern view':'Try Pattern Workbench'}</button>
+            {#if arrangement}<p class="hint">Arrangements keep their section editor in this experiment.</p>{/if}
             <label>Track name <input aria-label="Track name" value={selected.name} onchange={event => { const name = event.currentTarget.value; edit(document => renameTrack(document, id, name)); }} /></label>
             <div class="actions"><button class="flag" onclick={() => duplicate(id)}>Duplicate track</button><button class="flag" disabled={tracks[0]?.id === id} onclick={() => edit(document => moveTrack(document, id, -1))}>Move track up</button><button class="flag" disabled={tracks[tracks.length - 1]?.id === id} onclick={() => edit(document => moveTrack(document, id, 1))}>Move track down</button><button class="flag" onclick={() => edit(document => deleteTrack(document, id))}>Delete track</button></div>
             {#if selected.source.kind !== 'raw' || arrangement}<button class="text-button" title="Lock visual source/effect editing while keeping the complete expression unchanged. Undo to restore visual editing." onclick={() => edit(document => convertToRaw(document, id))}>Convert to raw</button>{/if}
@@ -237,7 +247,7 @@
           {#if arrangement}
             <ArrangementControls document={sync.document} track={selected} {edit} {cycle} eventRanges={playheadMode === 'events' ? eventRanges : undefined} audible={audio.playing && audio.activeCode === sync.document.code && !sync.error && (selected.key.includes('$') || tracks.filter(track => track.key === selected.key).length === 1) && !selected.muted && (!tracks.some(track => track.solo && !track.muted) || selected.solo)} loadSounds={() => playback.sounds()} previewSound={name => playback.preview(name)} stopPreview={() => playback.stopPreview()} />
           {:else}
-            <PatternEditor document={sync.document} track={selected} {edit} {cycle} eventRanges={playheadMode === 'events' ? eventRanges : undefined} highlight={highlighting} loadSounds={() => playback.sounds()} previewSound={name => playback.preview(name)} stopPreview={() => playback.stopPreview()} />
+            <PatternEditor document={sync.document} track={selected} {edit} {cycle} eventRanges={playheadMode === 'events' ? eventRanges : undefined} highlight={highlighting} loadSounds={() => playback.sounds()} previewSound={name => playback.preview(name)} stopPreview={() => playback.stopPreview()} rail={workbench} reveal={revealCode} activeRange={selectionSource===sync.document.code && currentCode===sync.document.code ? codeSelection : undefined} stale={currentCode!==sync.document.code} />
           {/if}
         {:else}<h2>Your next loop starts here</h2><p class="hint">Add a drum or melody track on the left, or choose a starter template above. Watch each visual edit become Strudel code.</p>{/if}
       </section>

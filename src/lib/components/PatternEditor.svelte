@@ -10,7 +10,8 @@
   import SoundBrowser from './SoundBrowser.svelte';
   import ModifierControls from './ModifierControls.svelte';
   import EffectControls from './EffectControls.svelte';
-  let { track, document, edit, cycle, highlight, loadSounds, previewSound, stopPreview, eventRanges, sourceOffset = 0 }: {
+  let { track, document, edit, cycle, highlight, loadSounds, previewSound, stopPreview, eventRanges, sourceOffset = 0, rail=false, reveal, activeRange, stale=false }: {
+    rail?:boolean; reveal?:(range:Span,code:string)=>void; activeRange?:Span; stale?:boolean;
     eventRanges?: Span[]; sourceOffset?: number;
     track: Track; document: ParsedDocument; edit: (operation: VisualEdit) => void;
     cycle: number; highlight: boolean; loadSounds: () => Promise<SoundInfo[]>;
@@ -39,6 +40,7 @@
     event.preventDefault(); buttons[next]?.focus();
   }
 </script>
+{#snippet sourceControls()}
           {#if rows}
             {#each rows as row, rowIndex}
               {@const sound = row.find(node => node.kind === 'atom')}
@@ -64,12 +66,16 @@
               {/each}
             </div>
           {/if}
-          {#if track.calls.some((call, index) => call.kind === 'opaque' && !modifierView(track, index))}
+{/snippet}
+{#if rail}
+  <ModifierControls {track} {document} {edit} source={sourceControls} sourceLabel={rows?'Drum grid':melodicRows(track)?'Piano roll':'Code'} {reveal} {activeRange} {stale} />
+{:else}{@render sourceControls()}{/if}
+          {#if !rail && track.calls.some((call, index) => call.kind === 'opaque' && !modifierView(track, index))}
             <div class="unknown-calls"><span class="badge" title="These calls stay in their original order and exact text during visual edits">Code-only calls · preserved</span>{#each track.calls as call, index}{#if call.kind === 'opaque' && !modifierView(track, index)}<code class="expression-chip" title="Edit this call in code">{call.code}</code>{/if}{/each}</div>
           {/if}
           <SoundBrowser load={loadSounds} preview={previewSound} {stopPreview} useSound={useSound} canUse={track.source.kind !== 'raw' && (!!rows || track.source.kind === 'notes' && !controlValue(track, 's').expression)} target={rows ? `drum row ${rows[soundRow] ? soundRow + 1 : 1}` : 'the instrument'} />
           {#if rows && rows.length > 1}<label class="sound-target">Sound browser row <select aria-label="Sound browser row" bind:value={soundRow}>{#each rows as _, i}<option value={i}>Row {i + 1}</option>{/each}</select></label>{/if}
-          <ModifierControls track={track} {document} {edit} />
+          {#if !rail}<ModifierControls track={track} {document} {edit} />{/if}
           <EffectControls track={track} {edit} />
           <p class="hint">{eventRanges !== undefined ? 'Event playheads follow scheduled notes and source tokens. Silent steps and unsupported or unsynced source stay unhighlighted.' : highlight ? 'Playhead follows the audio cycle clock.' : 'Playhead is hidden for stopped, unsynced, muted, or modified/custom timing.'}</p>
 

@@ -20,6 +20,7 @@ interface SyncOptions {
   initialDocument?: ParsedDocument;
   draftChanged?: (code: string, document: ParsedDocument) => void;
   projectLoaded?: () => void;
+  selectionChanged?: (range: Span, code: string) => void;
 }
 const projectAnchor = StateEffect.define<{ before: ParsedDocument; after: ParsedDocument }>();
 const eventRanges = StateEffect.define<readonly Span[]>();
@@ -45,6 +46,12 @@ export class EditorSync {
   readonly view: EditorView;
   private draftCode: string;
   get code() { return this.draftCode; }
+  reveal(range: Span, source: string): boolean {
+    if (source !== this.draftCode || !Number.isInteger(range.from) || !Number.isInteger(range.to) || range.from < 0 || range.to > source.length || range.from > range.to) return false;
+    this.view.dispatch({selection: {anchor: range.from, head: range.to}, effects: EditorView.scrollIntoView(range.from), annotations: Transaction.addToHistory.of(false)});
+    this.view.focus();
+    return true;
+  }
   setPlayhead(ranges: readonly Span[], source: string) {
     const next = source === this.draftCode ? ranges.filter(range => Number.isInteger(range.from) && Number.isInteger(range.to) && range.from >= 0 && range.to <= source.length && range.from < range.to) : [];
     const previous = this.view.state.field(playheadRanges);
@@ -73,6 +80,10 @@ export class EditorSync {
       EditorView.theme({ '&': { height: '100%', background: '#111710', color: '#d2efa9' }, '.cm-scroller': { overflow: 'auto', fontFamily: 'ui-monospace, monospace', fontSize: '14px' }, '.cm-content': { minHeight: '280px' }, '.cm-gutters': { background: '#171e14', color: '#849575', border: 'none' }, '.cm-activeLine': { background: '#c3ed8708' }, '&.cm-focused': { outline: 'none' }, '.cm-cursor': { borderLeftColor: '#c3ed87' }, '.cm-selectionBackground, &.cm-focused .cm-selectionBackground': { background: '#435535' } }),
       EditorView.updateListener.of(update => {
         if (update.docChanged) this.draftCode = update.state.doc.toString();
+        if (update.selectionSet || update.docChanged) {
+          const selection = update.state.selection.main;
+          this.options.selectionChanged?.({from:selection.from,to:selection.to},this.draftCode);
+        }
         const anchor = update.transactions.flatMap(transaction => transaction.effects).find(effect => effect.is(projectAnchor));
         if (!update.docChanged && !anchor) return;
         if (anchor) { this.options.projectLoaded?.(); this.session.document = anchor.value.after; }
