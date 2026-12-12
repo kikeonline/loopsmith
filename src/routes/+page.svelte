@@ -267,7 +267,7 @@
         </div>
       {/each}</div>
     </section>
-    {#if playback}<OutputPanel {playback} playing={audio.playing} stale={audio.playing && (!!sync.error || audio.activeCode !== sync.document.code)} />{/if}
+    {#if playback}<OutputPanel {playback} playing={audio.playing} loading={audio.loading} stale={audio.playing && (!!sync.error || audio.activeCode !== sync.document.code)} />{/if}
     <div class="editor-bottom"><span>Live changes apply on the next scheduling tick, with a short audio lookahead.</span><span>Space to play/stop outside controls · Cmd/Ctrl + Enter to play/update</span></div>
   </section>
   <section class="guide" aria-label="Getting started">

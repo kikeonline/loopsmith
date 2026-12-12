@@ -64,6 +64,36 @@ test('opt-in MIDI sends selected channel and velocity, skips drums, and panic/St
   await expect(page.getByRole('button',{name:'Disable MIDI mirror',exact:true})).toBeDisabled();
 });
 
+test('checks MIDI routing from a stopped workspace without starting audio or changing source', async ({page}) => {
+  await fakeMidi(page); await ready(page); const original=await code(page);
+  const run=page.getByRole('button',{name:'Test MIDI output',exact:true});
+  await expect(run).toBeDisabled(); await connect(page);
+  await run.click(); await expect(run).toBeDisabled();
+  await expect(page.getByText('Sending MIDI test notes…')).toBeVisible();
+  await expect(page.getByText('MIDI test messages sent. Check your device to confirm it received them.')).toBeVisible();
+  const result=await page.evaluate(() => ({messages:window.__midiTest.messages,initializations:window.__loopsmithTest.initializations}));
+  expect(result.messages.map(message => message.data)).toEqual([[144,60,100],[128,60,0],[144,60,100],[128,60,0],[144,64,100],[128,64,0]]);
+  expect(result.initializations).toBe(0); expect(await code(page)).toBe(original);
+  await expect(run).toBeEnabled(); await expect(page.getByRole('button',{name:'Disable MIDI mirror',exact:true})).toBeEnabled();
+});
+
+test('starting playback and hiding the page cancel an active routing test', async ({page}) => {
+  await fakeMidi(page); await ready(page); await connect(page);
+  const run=page.getByRole('button',{name:'Test MIDI output',exact:true});
+  await run.click();
+  await expect.poll(() => page.evaluate(() => window.__midiTest.messages.length)).toBeGreaterThan(0);
+  await page.getByRole('button',{name:'▶ Play loop',exact:true}).click();
+  await expect(page.getByText('MIDI test canceled.')).toBeVisible(); await expect(run).toBeDisabled();
+  expect(await page.evaluate(() => window.__midiTest.messages.some(({data,time}) => time === undefined && data.join(',') === '128,60,0'))).toBe(true);
+  await page.getByRole('button',{name:'■ Stop',exact:true}).click();
+  await page.evaluate(() => window.__midiTest.messages = []);
+  await run.click();
+  await expect.poll(() => page.evaluate(() => window.__midiTest.messages.at(-1)?.data)).toEqual([144,64,100]);
+  await page.evaluate(() => { Object.defineProperty(document,'hidden',{configurable:true,value:true}); document.dispatchEvent(new Event('visibilitychange')); });
+  await expect(page.getByText('MIDI test canceled.')).toBeVisible(); await expect(run).toBeDisabled();
+  expect(await page.evaluate(() => window.__midiTest.messages.at(-1)?.data)).toEqual([128,64,0]);
+});
+
 test('reports denied/unsupported access and disconnection, and disables MIDI when hidden', async ({page}) => {
   await fakeMidi(page); await ready(page);
   await page.evaluate(() => window.__midiTest.denied=true);

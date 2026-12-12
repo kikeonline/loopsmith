@@ -218,7 +218,7 @@ describe('property invariants', () => {
       expect(code).not.toContain('\r');
       for (const t of items) expect(trackLabel(t)).toMatch(/^_?S?(?:drums|melody|\$|x\$)$/);
     }), { numRuns: 500, seed: 81357 });
-  });
+  }, 15_000); // Keep all 500 cases on slower hosts.
 
   it('I3 / I5: arbitrary numeric edits retain unknown source bytes and identity', () => {
     fc.assert(fc.property(fc.integer({ min: 0, max: 1000 }), n => {

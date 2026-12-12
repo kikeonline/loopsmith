@@ -9,7 +9,7 @@ export interface MidiAccess {
   addEventListener(type: 'statechange', listener: () => void): void;
   removeEventListener(type: 'statechange', listener: () => void): void;
 }
-export interface MidiState { available: boolean; requesting: boolean; outputs: {id:string;name:string}[]; selected: string; enabled: boolean; error: string }
+export interface MidiState { available: boolean; requesting: boolean; outputs: {id:string;name:string}[]; selected: string; enabled: boolean; error: string; test: 'idle' | 'running' | 'complete' | 'canceled' }
 interface Message { time: number; note: number; on: boolean; generation: number }
 /** One explicitly selected output/channel. No sysex, input, program changes, or source mutation. */
 export class MidiMirror {
@@ -27,7 +27,7 @@ export class MidiMirror {
   private transition: Promise<unknown> = Promise.resolve();
   private timer?: ReturnType<typeof setInterval>;
   constructor(private changed: (state: MidiState) => void, private request?: () => Promise<MidiAccess>, private now = () => performance.now()) {
-    this.state = {available:!!request,requesting:false,outputs:[],selected:'',enabled:false,error:''};
+    this.state = {available:!!request,requesting:false,outputs:[],selected:'',enabled:false,error:'',test:'idle'};
   }
   private notify() { this.changed({...this.state,outputs:[...this.state.outputs]}); }
   private refresh = () => {
@@ -60,7 +60,7 @@ export class MidiMirror {
         await port.open();
         if (this.disposed || revision !== this.revision || port.state !== 'connected') { await port.close(); return; }
         this.port = port; this.channel = channel - 1; this.velocity = velocity;
-        this.state.enabled = true; this.state.error = '';
+        this.state.enabled = true; this.state.error = ''; this.state.test = 'idle';
         this.timer = setInterval(() => this.flush(),10); this.notify();
       } catch (cause) { if (!this.disposed && revision === this.revision) { this.state.error = `Could not open MIDI output: ${cause instanceof Error ? cause.message : String(cause)}`; this.notify(); } }
     });
@@ -68,12 +68,26 @@ export class MidiMirror {
     await opening;
   }
 
+  /** A one-shot routing check. The caller offers this only while transport is stopped. */
+  testOutput() {
+    if (!this.state.enabled || this.state.test === 'running' || this.queue.length || this.voices.size) return;
+    const start = this.now() + 100;
+    this.enqueue(60,start,start+500);
+    this.enqueue(60,start+300,start+600); // Retrigger overlaps the first gate deliberately.
+    this.enqueue(64,start+800,start+2800); // Held long enough to test panic or hiding the page.
+    this.state.test = 'running'; this.notify();
+  }
+  cancelTest() { if (this.state.test === 'running') this.panic(); }
   receive(event: OutputEvent) {
+    this.cancelTest(); // A runtime event must never mix with the diagnostic queue.
     if (!this.state.enabled || event.note === null || !Number.isInteger(event.note) || event.note < 0 || event.note > 127 || !Number.isFinite(event.start) || !Number.isFinite(event.end) || event.end <= event.start || event.end < this.now()) return;
     if (this.queue.length >= 1024) { this.fail(new Error('MIDI event limit reached; mirroring stopped.')); return; }
-    const generation = ++this.sequence;
-    this.queue.push({time:event.start,note:event.note,on:true,generation},{time:event.end,note:event.note,on:false,generation});
+    this.enqueue(event.note,event.start,event.end);
     this.flush();
+  }
+  private enqueue(note: number, start: number, end: number) {
+    const generation = ++this.sequence;
+    this.queue.push({time:start,note,on:true,generation},{time:end,note,on:false,generation});
   }
   /** Look ahead for note-ons; retain note-offs locally until due so retriggers can cancel them. */
   flush() {
@@ -93,7 +107,10 @@ export class MidiMirror {
           this.voices.delete(message.note);
         }
       }
-    } catch (cause) { this.fail(cause); }
+    } catch (cause) { this.fail(cause); return; }
+    if (this.state.test === 'running' && !this.queue.length && !this.voices.size) {
+      this.state.test = 'complete'; this.notify();
+    }
   }
   private fail(cause: unknown) { this.disable(); this.state.error = `MIDI stopped: ${cause instanceof Error ? cause.message : String(cause)}`; this.notify(); }
   panic() {
@@ -103,12 +120,14 @@ export class MidiMirror {
       for (const note of this.sent) { try { this.port.send([0x80+this.channel,note,0]); } catch { /* Continue releasing other notes. */ } }
     }
     this.sent.clear();
+    if (this.state.test === 'running') { this.state.test = 'canceled'; this.notify(); }
   }
   disable() {
     this.revision++; if (this.timer !== undefined) clearInterval(this.timer); this.timer = undefined;
+    this.state.enabled = false;
     this.panic(); const port = this.port; this.port = undefined;
     if (port) this.transition = this.transition.then(() => port.close()).catch(() => {});
-    this.state.enabled = false; this.notify();
+    this.notify();
   }
   destroy() { this.disposed = true; this.disable(); this.access?.removeEventListener('statechange',this.refresh); }
 }

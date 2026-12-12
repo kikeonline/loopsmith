@@ -20,6 +20,8 @@ Audio-context target times are converted into `performance.now()` timestamps. A 
 
 Stop and MIDI panic clear both application and native queues and release pitches this session sent. Panic leaves mirroring enabled for subsequent events. Changing device, channel, velocity, reconnecting, a device failure/disconnect, hiding the page, or leaving the page disables mirroring and releases notes. Opening/closing devices is serialized; a canceled open cannot re-enable output later. Denial, unsupported browsers, missing outputs, and send/open failures are presented in the panel. Devices used by other applications on the same channel can share MIDI voice state.
 
+With mirroring enabled and playback stopped, **Test MIDI output** uses the same scheduler and selected output/channel/velocity to send two C4 attacks followed by a held E4. It uses no project source or browser audio. Starting playback or pressing MIDI panic cancels the sequence without disabling mirroring; the usual device and page lifecycle rules also apply. Completion means messages were sent, not that a device received or sounded them. The [manual acceptance checklist](manual-acceptance.md) lists the expected MIDI bytes, timings, and release checks.
+
 The timestamp, queue-clearing, secure-context and permission contracts follow the [Web MIDI specification](https://www.w3.org/TR/webmidi/). The implementation requests no system-exclusive access and opens no input ports.
 
 ## Verified boundary and local evidence

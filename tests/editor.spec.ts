@@ -122,16 +122,21 @@ test('track selection, native flags, row length, tempo, docking and keyboard gri
 });
 
 test('queued edits preserve a selection between distinct source changes and wait through continued typing', async ({ page }) => {
+  // Check the quiet period in browser time, independent of UI/runner latency.
+  const start = new Date();
+  await page.clock.install({ time: start });
+  await page.clock.pauseAt(new Date(start.getTime() + 10_000));
   await replace(page, 'drums: s("bd ~ sd ~").jux(rev).gain(0.8)');
-  await page.waitForTimeout(250);
+  await page.clock.runFor(250);
   await page.evaluate(() => { const view = window.__loopsmithTest.editor!; const anchor = view.state.doc.toString().indexOf('rev'); view.dispatch({ selection: { anchor, head: anchor + 3 } }); });
-  await page.getByRole('button', { name: /^Row 1 step 2:/ }).click();
-  await page.getByLabel('Volume', { exact: true }).fill('0.6'); await page.getByLabel('Volume', { exact: true }).press('Tab');
-  await page.waitForTimeout(400);
+  await page.getByRole('button', { name: /^Row 1 step 2:/ }).evaluate((button: HTMLButtonElement) => button.click());
+  await page.getByLabel('Volume', { exact: true }).evaluate((input: HTMLInputElement) => { input.value = '0.6'; input.dispatchEvent(new Event('change', { bubbles: true })); });
+  await page.clock.runFor(400);
   await page.evaluate(() => { const view = window.__loopsmithTest.editor!; view.dispatch({ changes: { from: 0, insert: '// still typing\n' }, userEvent: 'input.type' }); });
-  await page.waitForTimeout(500);
+  await page.clock.runFor(999);
   expect(await code(page)).toContain('bd ~ sd ~');
-  await expect.poll(() => code(page)).toContain('bd bd sd ~');
+  await page.clock.runFor(1);
+  expect(await code(page)).toContain('bd bd sd ~');
   expect(await code(page)).toContain('gain(0.6)');
   expect(await page.evaluate(() => { const view = window.__loopsmithTest.editor!; const selection = view.state.selection.main; return view.state.sliceDoc(selection.from, selection.to); })).toBe('rev');
 });

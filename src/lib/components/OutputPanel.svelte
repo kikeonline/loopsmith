@@ -4,11 +4,11 @@
   import { MidiMirror, type MidiAccess, type MidiState } from '../editor/midi';
   import type { OutputSnapshot } from '../editor/output';
   import { pitchName } from '../editor/composition';
-  let { playback, playing, stale }: {playback:Playback;playing:boolean;stale:boolean} = $props();
+  let { playback, playing, loading, stale }: {playback:Playback;playing:boolean;loading:boolean;stale:boolean} = $props();
   let show = $state(false);
   let channel = $state(1), velocity = $state(100);
   let midi: MidiMirror;
-  let midiState = $state<MidiState>({available:false,requesting:false,outputs:[],selected:'',enabled:false,error:''});
+  let midiState = $state<MidiState>({available:false,requesting:false,outputs:[],selected:'',enabled:false,error:'',test:'idle'});
   let snapshot = $state<OutputSnapshot>({now:0,events:[],waveform:[]});
   let visualError = $state('');
   const visibleNotes = $derived(snapshot.events.filter(event => event.note !== null && event.start <= snapshot.now && event.end >= snapshot.now - 4000));
@@ -27,6 +27,12 @@
     document.addEventListener('visibilitychange',hide); window.addEventListener('pagehide',leave);
     return () => { unsubscribe(); unsubscribeStop(); midi.destroy(); playback.releaseMonitor(); document.removeEventListener('visibilitychange',hide); window.removeEventListener('pagehide',leave); };
   });
+  $effect(() => {
+    if (playing || loading) midi?.cancelTest();
+  });
+  function testMidi() {
+    if (!playback.state.playing && !playback.state.loading) midi.testOutput();
+  }
   $effect(() => {
     if (!show || !playing) { snapshot = {now:0,events:[],waveform:[]}; playback.releaseMonitor(); return; }
     let frame = 0, last = -Infinity;
@@ -67,8 +73,11 @@
       <button class="flag" disabled={!midiState.selected || midiState.enabled} onclick={() => midi.enable(channel,velocity)}>Enable MIDI mirror</button>
       <button class="flag" disabled={!midiState.enabled} onclick={() => midi.disable()}>Disable MIDI mirror</button>
       <button class="flag" disabled={!midiState.enabled} onclick={() => midi.panic()}>MIDI panic</button>
+      <button class="flag" disabled={!midiState.enabled || playing || loading || midiState.test === 'running'} aria-describedby="midi-test-help" onclick={testMidi}>Test MIDI output</button>
     </div>
     <p class="hint" aria-live="polite">{!midiState.available ? 'Web MIDI is unavailable here. Use a browser with Web MIDI on HTTPS or localhost.' : midiState.enabled ? 'MIDI mirroring enabled. Stop and panic release queued and held notes.' : midiState.outputs.length ? 'MIDI mirroring off. Choose an output and enable it to send notes.' : 'MIDI mirroring off. Connect MIDI to request device access; no system-exclusive access is requested.'}</p>
+    <p class="hint" id="midi-test-help">With mirroring enabled and the loop stopped, test the selected output with two C4 notes and one held E4. Use MIDI panic to cancel.</p>
+    <div class="hint" aria-live="polite">{midiState.test === 'running' ? 'Sending MIDI test notes…' : midiState.test === 'complete' ? 'MIDI test messages sent. Check your device to confirm it received them.' : midiState.test === 'canceled' ? 'MIDI test canceled.' : ''}</div>
     {#if midiState.error}<p class="error" role="alert">{midiState.error}</p>{/if}
   </div>
 </section>

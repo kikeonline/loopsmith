@@ -42,6 +42,42 @@ describe('opt-in MIDI mirror', () => {
     const count=vi.mocked(f.port.send).mock.calls.length; f.time(1000); expect(f.port.send).toHaveBeenCalledTimes(count);
     f.mirror.destroy();
   });
+  it('tests the enabled route once, using the same timestamp and repeated-note logic as the mirror', async () => {
+    vi.useFakeTimers(); const f=fixture();
+    f.mirror.testOutput(); expect(f.mirror.state.test).toBe('idle'); expect(f.port.send).not.toHaveBeenCalled();
+    await f.mirror.connect(); f.mirror.select('synth'); await f.mirror.enable(3,88);
+    f.mirror.testOutput(); f.mirror.testOutput(); expect(f.mirror.state.test).toBe('running');
+    f.time(79); expect(f.port.send).not.toHaveBeenCalled();
+    for (const time of [80,380,600,700,880,2899]) f.time(time);
+    expect(f.mirror.state.test).toBe('running');
+    f.time(2900);
+    expect(vi.mocked(f.port.send).mock.calls).toEqual([
+      [[0x92,60,88],100], [[0x82,60,0],400], [[0x92,60,88],400], [[0x82,60,0],700],
+      [[0x92,64,88],900], [[0x82,64,0],2900],
+    ]);
+    expect(f.mirror.state.test).toBe('complete'); expect(f.mirror.state.enabled).toBe(true);
+    f.time(4000); expect(f.port.send).toHaveBeenCalledTimes(6); f.mirror.destroy();
+  });
+  it.each(['panic','disable','select','disconnect'] as const)('cancels a MIDI test on %s and releases even an onset already sent ahead', async action => {
+    vi.useFakeTimers(); const f=fixture(); await f.mirror.connect(); f.mirror.select('synth'); await f.mirror.enable(2,90);
+    f.mirror.testOutput(); f.time(80);
+    if (action === 'disconnect') { f.port.state='disconnected'; f.change(); }
+    else if (action === 'select') f.mirror.select('');
+    else f.mirror[action]();
+    expect(f.mirror.state.test).toBe('canceled'); expect(f.mirror.state.enabled).toBe(action === 'panic');
+    expect(f.port.clear).toHaveBeenCalledOnce(); expect(f.port.send).toHaveBeenLastCalledWith([0x81,60,0]);
+    f.time(5000); expect(f.port.send).toHaveBeenCalledTimes(2); f.mirror.destroy();
+  });
+  it('cancels diagnostic notes before receiving live output; a failed send is never reported as complete', async () => {
+    vi.useFakeTimers(); const f=fixture(); await f.mirror.connect(); f.mirror.select('synth'); await f.mirror.enable(1,100);
+    f.mirror.testOutput(); f.time(100); f.mirror.receive(event(67,100,200));
+    expect(f.mirror.state.test).toBe('canceled');
+    expect(vi.mocked(f.port.send).mock.calls).toEqual([[[0x90,60,100],100],[[0x80,60,0]],[[0x90,67,100],100]]);
+    f.time(200); f.mirror.testOutput();
+    vi.mocked(f.port.send).mockImplementationOnce(() => {throw Error('Device failed');});
+    f.time(300); expect(f.mirror.state.test).toBe('canceled'); expect(f.mirror.state.enabled).toBe(false);
+    expect(f.mirror.state.error).toContain('Device failed'); f.mirror.destroy();
+  });
   it('does not send drums, invalid pitches or expired events and validates channel/velocity', async () => {
     vi.useFakeTimers(); const f=fixture(); await f.mirror.connect(); f.mirror.select('synth'); await f.mirror.enable(0,100);
     expect(f.mirror.state.error).toContain('channel'); expect(f.port.open).not.toHaveBeenCalled();
